@@ -1,5 +1,7 @@
 # GoTracker
 
+[![CI](https://github.com/RomanVetrov/GoTracker/actions/workflows/ci.yml/badge.svg)](https://github.com/RomanVetrov/GoTracker/actions/workflows/ci.yml)
+
 ![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=for-the-badge&logo=go&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=for-the-badge&logo=redis&logoColor=white)
