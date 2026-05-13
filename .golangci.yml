@@ -1,0 +1,14 @@
+version: "2"
+
+run:
+  tests: true
+
+linters:
+  enable:
+    - govet
+    - errcheck
+    - staticcheck
+    - unused
+    - dupl
+  exclusions:
+    generated: lax
