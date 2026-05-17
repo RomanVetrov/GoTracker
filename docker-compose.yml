@@ -1,9 +1,31 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: gotracker-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: gotracker
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d gotracker"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   redis:
     image: redis:7-alpine
     container_name: gotracker-redis
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   zookeeper:
     image: confluentinc/cp-zookeeper:7.3.2
@@ -35,10 +57,76 @@ services:
     container_name: gotracker-kafka-init
     depends_on:
       - kafka
-    entrypoint: ["/bin/sh", "-c"]
-    command: >
-      "
-      cub kafka-ready -b kafka:29092 1 30 &&
-      kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic orders --partitions 3 --replication-factor 1 &&
-      kafka-topics --bootstrap-server kafka:29092 --describe --topic orders
-      "
+    entrypoint:
+      - /bin/bash
+      - -ec
+    command:
+      - |
+        for i in {1..30}; do
+          kafka-topics --bootstrap-server kafka:29092 --list >/dev/null 2>&1 && break
+          echo "Waiting for Kafka broker..."
+          sleep 2
+        done
+        kafka-topics --bootstrap-server kafka:29092 --create --if-not-exists --topic orders --partitions 3 --replication-factor 1
+        kafka-topics --bootstrap-server kafka:29092 --describe --topic orders
+
+  migrate:
+    build:
+      context: .
+      target: migrate
+    container_name: gotracker-migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      GOOSE_DRIVER: postgres
+      GOOSE_DBSTRING: host=postgres port=5432 user=postgres password=postgres dbname=gotracker sslmode=disable
+    command: ["-dir", "/app/migrations", "up"]
+
+  api:
+    build:
+      context: .
+      target: api
+    container_name: gotracker-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_NAME: gotracker
+      DB_SSLMODE: disable
+      REDIS_ADDR: redis:6379
+      REDIS_TTL: "60"
+      KAFKA_BROKER: kafka:29092
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  consumer:
+    build:
+      context: .
+      target: consumer
+    container_name: gotracker-consumer
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    environment:
+      KAFKA_BROKER: kafka:29092
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

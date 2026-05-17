@@ -1,0 +1,8 @@
+.git
+.github
+.codex
+bin
+.env
+coverage.out
+*.log
+*.tmp

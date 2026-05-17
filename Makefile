@@ -20,7 +20,7 @@ GOOSE_DBSTRING ?= host=$(DB_HOST) port=$(DB_PORT) user=$(DB_USER) password=$(DB_
 
 .PHONY: help build build-api build-consumer run run-consumer test lint fmt coverage \
 	migrate migrate-status migrate-up migrate-down migrate-create \
-	compose-up compose-down clean
+	image-build compose-up compose-up-infra compose-down clean
 
 help:
 	@echo "Доступные команды:"
@@ -31,10 +31,12 @@ help:
 	@echo "  make lint           Запустить golangci-lint"
 	@echo "  make fmt            Отформатировать Go-код"
 	@echo "  make coverage       Посчитать общее покрытие тестами"
+	@echo "  make image-build    Собрать Docker-образы API, consumer и migrator"
 	@echo "  make migrate        Применить все новые миграции"
 	@echo "  make migrate-status Показать статус миграций goose"
 	@echo "  make migrate-down   Откатить последнюю миграцию"
-	@echo "  make compose-up     Поднять Redis и Kafka через Docker"
+	@echo "  make compose-up     Поднять весь стек через Docker Compose"
+	@echo "  make compose-up-infra Поднять только PostgreSQL, Redis и Kafka"
 	@echo "  make compose-down   Остановить Docker-сервисы"
 	@echo "  make clean          Удалить собранные бинарники"
 
@@ -68,6 +70,9 @@ coverage:
 	GOCACHE=$(GO_CACHE) go test ./... -coverprofile=$(COVERAGE_FILE)
 	go tool cover -func=$(COVERAGE_FILE) | tail -n 1
 
+image-build:
+	docker compose build api consumer migrate
+
 migrate: migrate-up
 
 migrate-status:
@@ -85,6 +90,9 @@ migrate-create:
 
 compose-up:
 	docker compose up -d
+
+compose-up-infra:
+	docker compose up -d postgres redis zookeeper kafka kafka-init
 
 compose-down:
 	docker compose down
