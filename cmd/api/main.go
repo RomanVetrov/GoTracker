@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gotracker/internal/cache"
+	apphealth "gotracker/internal/health"
 	apphttp "gotracker/internal/http"
 	"gotracker/internal/queue"
 	"gotracker/internal/repository"
@@ -32,6 +33,12 @@ var (
 	newProducer = func(broker string) producerCloser {
 		return queue.NewProducer(broker)
 	}
+	newHealthChecker = func(
+		db apphealth.DatabasePinger,
+		cache apphealth.CachePinger,
+	) healthChecker {
+		return apphealth.NewChecker(db, cache)
+	}
 	newRelay = func(
 		repo queue.OutboxRepository,
 		publisher queue.RelayPublisher,
@@ -50,12 +57,17 @@ var (
 
 type redisCache interface {
 	service.OrderCache
+	apphealth.CachePinger
 	Close() error
 }
 
 type producerCloser interface {
 	queue.RelayPublisher
 	Close() error
+}
+
+type healthChecker interface {
+	Check(context.Context) apphealth.Result
 }
 
 type relayRunner interface {
@@ -117,7 +129,8 @@ func run(ctx context.Context) error {
 
 	repo := repository.NewPostgresOrderRepo(db)
 	svc := service.NewOrderService(repo, redisCache)
-	handler := apphttp.NewHandler(svc)
+	checker := newHealthChecker(db, redisCache)
+	handler := apphttp.NewHandler(svc, checker)
 
 	relay := newRelay(repo, producer, queue.OutboxPollInterval, queue.OutboxBatchSize)
 	go relay.Run(ctx)

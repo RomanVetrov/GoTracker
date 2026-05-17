@@ -64,6 +64,11 @@ func (c *RedisCache) Delete(ctx context.Context, id int64) error {
 	return c.client.Del(ctx, c.key(id)).Err()
 }
 
+// Ping проверяет доступность Redis.
+func (c *RedisCache) Ping(ctx context.Context) error {
+	return c.client.Ping(ctx).Err()
+}
+
 // Close закрывает клиент Redis.
 func (c *RedisCache) Close() error {
 	return c.client.Close()

@@ -75,3 +75,15 @@ func TestRedisCacheGetReturnsUnmarshalError(t *testing.T) {
 		t.Fatal("expected unmarshal error")
 	}
 }
+
+func TestRedisCachePing(t *testing.T) {
+	mr := miniredis.RunT(t)
+	cache := NewRedisCache(mr.Addr(), time.Minute)
+	t.Cleanup(func() {
+		_ = cache.Close()
+	})
+
+	if err := cache.Ping(context.Background()); err != nil {
+		t.Fatalf("expected no ping error, got %v", err)
+	}
+}

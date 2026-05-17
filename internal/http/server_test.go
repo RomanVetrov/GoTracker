@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"gotracker/internal/health"
 	"gotracker/internal/order"
 )
 
@@ -16,6 +17,10 @@ type orderServiceStub struct {
 	getByID    func(context.Context, int64) (order.Order, error)
 	addFunc    func(context.Context, order.Order) (order.Order, error)
 	updateFunc func(context.Context, order.Order) (order.Order, error)
+}
+
+type healthCheckerStub struct {
+	checkFunc func(context.Context) health.Result
 }
 
 const (
@@ -39,6 +44,10 @@ func (s *orderServiceStub) UpdateOrder(ctx context.Context, ord order.Order) (or
 	return s.updateFunc(ctx, ord)
 }
 
+func (s *healthCheckerStub) Check(ctx context.Context) health.Result {
+	return s.checkFunc(ctx)
+}
+
 func newOrderServiceStub() *orderServiceStub {
 	return &orderServiceStub{
 		getAllFunc: func(context.Context) ([]order.Order, error) {
@@ -56,12 +65,27 @@ func newOrderServiceStub() *orderServiceStub {
 	}
 }
 
+func newHealthCheckerStub() *healthCheckerStub {
+	return &healthCheckerStub{
+		checkFunc: func(context.Context) health.Result {
+			return health.Result{
+				Status: health.StatusOK,
+				Checks: map[string]string{
+					"db":    health.StatusOK,
+					"redis": health.StatusOK,
+				},
+			}
+		},
+	}
+}
+
 func newHandlerWithStub(configure func(*orderServiceStub)) *Handler {
 	stub := newOrderServiceStub()
+	healthStub := newHealthCheckerStub()
 	if configure != nil {
 		configure(stub)
 	}
-	return NewHandler(stub)
+	return NewHandler(stub, healthStub)
 }
 
 func newNoopHandler() *Handler {
@@ -110,6 +134,76 @@ func TestHandleGetByIDReturnsOrder(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"id":7`) {
 		t.Fatalf("expected response with id 7, got %s", rec.Body.String())
+	}
+}
+
+func TestHandleHealthReturnsOK(t *testing.T) {
+	handler := NewHandler(newOrderServiceStub(), newHealthCheckerStub())
+
+	req := httptest.NewRequest(http.MethodGet, healthPath, nil)
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"status":"ok"`) {
+		t.Fatalf("expected ok health response, got %s", rec.Body.String())
+	}
+}
+
+func TestHandleHealthReturnsServiceUnavailableWhenDatabaseFails(t *testing.T) {
+	handler := NewHandler(newOrderServiceStub(), &healthCheckerStub{
+		checkFunc: func(context.Context) health.Result {
+			return health.Result{
+				Status: health.StatusUnhealthy,
+				Checks: map[string]string{
+					"db":    "db down",
+					"redis": health.StatusOK,
+				},
+				Error: "db: db down",
+			}
+		},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, healthPath, nil)
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"db":"db down"`) {
+		t.Fatalf("expected db error in response, got %s", rec.Body.String())
+	}
+}
+
+func TestHandleHealthReturnsServiceUnavailableWhenRedisFails(t *testing.T) {
+	handler := NewHandler(newOrderServiceStub(), &healthCheckerStub{
+		checkFunc: func(context.Context) health.Result {
+			return health.Result{
+				Status: health.StatusUnhealthy,
+				Checks: map[string]string{
+					"db":    health.StatusOK,
+					"redis": "redis timeout",
+				},
+				Error: "redis: redis timeout",
+			}
+		},
+	})
+
+	req := httptest.NewRequest(http.MethodGet, healthPath, nil)
+	rec := httptest.NewRecorder()
+
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"redis":"redis timeout"`) {
+		t.Fatalf("expected redis error in response, got %s", rec.Body.String())
 	}
 }
 

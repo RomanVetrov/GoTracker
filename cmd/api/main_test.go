@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	apphealth "gotracker/internal/health"
 	"gotracker/internal/order"
 	"gotracker/internal/queue"
 
@@ -124,6 +125,8 @@ func TestLoadEnvCallsLoader(t *testing.T) {
 type redisCacheStub struct {
 	closeCalls int
 	closeErr   error
+	pingCalls  int
+	pingErr    error
 }
 
 func (s *redisCacheStub) Get(context.Context, int64) (order.Order, error) {
@@ -136,6 +139,11 @@ func (s *redisCacheStub) Set(context.Context, order.Order) error {
 
 func (s *redisCacheStub) Delete(context.Context, int64) error {
 	return nil
+}
+
+func (s *redisCacheStub) Ping(context.Context) error {
+	s.pingCalls++
+	return s.pingErr
 }
 
 func (s *redisCacheStub) Close() error {
@@ -164,6 +172,21 @@ type relayStub struct {
 func (s *relayStub) Run(context.Context) {
 	if s.runDone != nil {
 		close(s.runDone)
+	}
+}
+
+type healthCheckerStub struct {
+	checkCalls int
+}
+
+func (s *healthCheckerStub) Check(context.Context) apphealth.Result {
+	s.checkCalls++
+	return apphealth.Result{
+		Status: apphealth.StatusOK,
+		Checks: map[string]string{
+			"db":    apphealth.StatusOK,
+			"redis": apphealth.StatusOK,
+		},
 	}
 }
 
@@ -197,6 +220,7 @@ func TestRunStartsAPIAndClosesDependencies(t *testing.T) {
 	oldConnect := connectPostgres
 	oldCache := newRedisCache
 	oldProducer := newProducer
+	oldHealthChecker := newHealthChecker
 	oldRelay := newRelay
 	oldServer := newHTTPServer
 	t.Cleanup(func() {
@@ -204,6 +228,7 @@ func TestRunStartsAPIAndClosesDependencies(t *testing.T) {
 		connectPostgres = oldConnect
 		newRedisCache = oldCache
 		newProducer = oldProducer
+		newHealthChecker = oldHealthChecker
 		newRelay = oldRelay
 		newHTTPServer = oldServer
 	})
@@ -225,6 +250,11 @@ func TestRunStartsAPIAndClosesDependencies(t *testing.T) {
 	producer := &producerStub{}
 	newProducer = func(string) producerCloser {
 		return producer
+	}
+
+	healthStub := &healthCheckerStub{}
+	newHealthChecker = func(apphealth.DatabasePinger, apphealth.CachePinger) healthChecker {
+		return healthStub
 	}
 
 	relay := &relayStub{runDone: make(chan struct{})}
@@ -259,6 +289,9 @@ func TestRunStartsAPIAndClosesDependencies(t *testing.T) {
 	}
 	if producer.closeCalls != 1 {
 		t.Fatalf("expected producer close once, got %d", producer.closeCalls)
+	}
+	if healthStub.checkCalls != 0 {
+		t.Fatalf("expected no startup health checks, got %d", healthStub.checkCalls)
 	}
 	if server.listenCalls != 1 {
 		t.Fatalf("expected listen once, got %d", server.listenCalls)
@@ -296,6 +329,7 @@ func TestRunReturnsListenError(t *testing.T) {
 	oldConnect := connectPostgres
 	oldCache := newRedisCache
 	oldProducer := newProducer
+	oldHealthChecker := newHealthChecker
 	oldRelay := newRelay
 	oldServer := newHTTPServer
 	t.Cleanup(func() {
@@ -303,6 +337,7 @@ func TestRunReturnsListenError(t *testing.T) {
 		connectPostgres = oldConnect
 		newRedisCache = oldCache
 		newProducer = oldProducer
+		newHealthChecker = oldHealthChecker
 		newRelay = oldRelay
 		newHTTPServer = oldServer
 	})
@@ -313,6 +348,9 @@ func TestRunReturnsListenError(t *testing.T) {
 	}
 	newRedisCache = func(string, time.Duration) redisCache { return &redisCacheStub{} }
 	newProducer = func(string) producerCloser { return &producerStub{} }
+	newHealthChecker = func(apphealth.DatabasePinger, apphealth.CachePinger) healthChecker {
+		return &healthCheckerStub{}
+	}
 	newRelay = func(queue.OutboxRepository, queue.RelayPublisher, time.Duration, int) relayRunner {
 		return &relayStub{}
 	}

@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"gotracker/internal/health"
 	"gotracker/internal/order"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
 	rootPath              = "/"
+	healthPath            = "/health"
 	ordersPath            = "/orders"
 	ordersPathPrefix      = "/orders/"
 	ordersPathSegment     = "orders"
@@ -34,9 +37,15 @@ type OrderService interface {
 	UpdateOrder(ctx context.Context, ord order.Order) (order.Order, error)
 }
 
+// HealthChecker описывает минимальный контракт health-check для HTTP-слоя.
+type HealthChecker interface {
+	Check(context.Context) health.Result
+}
+
 // Handler маршрутизирует HTTP-запросы к сервису заказов.
 type Handler struct {
 	service OrderService
+	health  HealthChecker
 }
 
 // orderRequest описывает тело запроса на создание и обновление заказа.
@@ -47,8 +56,11 @@ type orderRequest struct {
 }
 
 // NewHandler создает HTTP-обработчик заказов.
-func NewHandler(service OrderService) *Handler {
-	return &Handler{service: service}
+func NewHandler(service OrderService, checker HealthChecker) *Handler {
+	return &Handler{
+		service: service,
+		health:  checker,
+	}
 }
 
 // ServeHTTP распределяет входящие запросы по эндпоинтам заказов.
@@ -62,6 +74,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	method := r.Method
 
 	switch {
+	case path == healthPath && method == http.MethodGet:
+		h.handleHealth(w, r)
 	case path == ordersPath && method == http.MethodGet:
 		h.handleGetAll(w, r)
 	case path == ordersPath && method == http.MethodPost:
@@ -73,6 +87,32 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// handleHealth проверяет доступность приложения, PostgreSQL и Redis.
+func (h *Handler) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if h.health == nil {
+		writeJSON(w, http.StatusServiceUnavailable, health.Result{
+			Status: health.StatusUnhealthy,
+			Checks: map[string]string{
+				"db":    "health checker is not configured",
+				"redis": "health checker is not configured",
+			},
+			Error: "health checker is not configured",
+		})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+
+	result := h.health.Check(ctx)
+	statusCode := http.StatusOK
+	if result.Status != health.StatusOK {
+		statusCode = http.StatusServiceUnavailable
+	}
+
+	writeJSON(w, statusCode, result)
 }
 
 // handleGetAll возвращает список всех заказов.
