@@ -60,18 +60,49 @@ gotracker/
 │   ├── repository/          # PostgreSQL access
 │   └── service/             # Business logic
 ├── migrations/              # Goose migrations
-├── docker-compose.yml       # Redis + Kafka local stack
+├── docker-compose.yml       # Full local stack for app + dependencies
+├── Dockerfile               # Multi-stage image build for API and consumer
 ├── Makefile                 # Common developer commands
 └── .github/workflows/ci.yml # GitHub Actions pipeline
 ```
 
 ## Quick Start
 
-1. Create a local `.env` from `.env.example`.
-2. Start Redis and Kafka:
+### Option 1. Run everything with Docker Compose
+
+1. Start the full stack:
 
 ```bash
 make compose-up
+```
+
+2. Check containers:
+
+```bash
+docker compose ps
+```
+
+3. Check health:
+
+```bash
+curl -i http://localhost:8080/health
+```
+
+4. API is available at `http://localhost:8080`.
+
+5. Stop the stack when you are done:
+
+```bash
+make compose-down
+```
+
+### Option 2. Run services locally with Go
+
+1. Create a local `.env` from `.env.example`.
+2. Start only infrastructure:
+
+```bash
+make compose-up-infra
 ```
 
 3. Install Goose and apply migrations:
@@ -104,6 +135,7 @@ make run-consumer
 ```bash
 make help
 make build
+make image-build
 make run
 make run-consumer
 make test
@@ -113,6 +145,7 @@ make migrate
 make migrate-status
 make migrate-down
 make compose-up
+make compose-up-infra
 make compose-down
 ```
 
@@ -146,11 +179,25 @@ curl -i -X PUT http://localhost:8080/orders/1 \
   -d '{"name":"Петя","address":"ул. Пушкина, 99","is_delivered":true}'
 ```
 
+Check application health:
+
+```bash
+curl -i http://localhost:8080/health
+```
+
 ## What to Watch in Logs
 
 - API logs show Redis cache hit, miss, and cache write failures.
+- `GET /health` shows whether PostgreSQL and Redis are currently available.
 - API logs also show the outbox relay processing loop.
 - Consumer logs show created order events received from Kafka.
+
+## Docker Notes
+
+- `make compose-up` builds and starts PostgreSQL, Redis, Kafka, migrator, API, and consumer.
+- The `migrate` service applies Goose migrations before the API starts.
+- Local `.env` is still useful for `make run` and `make migrate`.
+- Docker Compose uses internal hostnames such as `postgres`, `redis`, and `kafka` for container-to-container communication.
 
 ## CI
 
